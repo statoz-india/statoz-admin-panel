@@ -27,6 +27,7 @@ export enum Section {
   USER_ASSETS = "userassets",
   STATOZ_GAMES = "statoz_games",
   APP_NAVIGATION = "appnavigation",
+  IMAGES = "images",
   API_TESTING = "apitesting",
   /** Reached from the sidebar's footer, next to Logout, not from the menu. */
   DEVICES = "devices",
@@ -69,6 +70,7 @@ const SECTION_LABELS: Record<Section, string> = {
   [Section.USER_ASSETS]: "User Assets",
   [Section.STATOZ_GAMES]: "Statoz Games",
   [Section.APP_NAVIGATION]: "App Navigation",
+  [Section.IMAGES]: "S3 Images",
   [Section.API_TESTING]: "API Testing",
   [Section.DEVICES]: "Signed-in Devices",
 };
@@ -95,6 +97,7 @@ const SIDEBAR_SECTION_ORDER: readonly Section[] = [
   Section.USER_CARDS,
   Section.STATOZ_GAMES,
   Section.APP_NAVIGATION,
+  Section.IMAGES,
   Section.API_TESTING,
 ];
 

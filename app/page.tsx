@@ -34,6 +34,7 @@ import UnresolvedSection from "./components/unresolved/UnresolvedSection";
 import DataSetSection from "./components/dataSet/DataSetSection";
 import FailedSettlementsSection from "./components/failedSettlements/FailedSettlementsSection";
 import MakePredictionsSection from "./components/makePredictions/MakePredictionsSection";
+import ImagesSection from "./components/images/ImagesSection";
 import ApiTestingSection from "./components/apiTesting/ApiTestingSection";
 import ContactUsSection from "./components/contactUs/ContactUsSection";
 import DevicesSection from "./components/devices/DevicesSection";
@@ -219,6 +220,8 @@ function HomeContent() {
         return <StatozGamesSection />;
       case Section.APP_NAVIGATION:
         return <AppNavigationSection />;
+      case Section.IMAGES:
+        return <ImagesSection />;
       case Section.API_TESTING:
         return <ApiTestingSection />;
       case Section.DEVICES:
