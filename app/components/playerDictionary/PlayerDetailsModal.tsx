@@ -2,13 +2,16 @@
 
 import { useEffect, useState } from "react";
 import { Loader2, User, X } from "lucide-react";
-import type { Player, PlayerDetails } from "@/app/models/player.model";
+import {
+  playerTournaments,
+  type Player,
+  type PlayerDetails,
+} from "@/app/models/player.model";
 import { apiRequest } from "@/app/utils/apiRequest";
 
 interface PlayerDetailsModalProps {
   /** The clicked row: names the popup while the full record loads. */
   player: Player;
-  tournamentName: string;
   onClose: () => void;
 }
 
@@ -30,7 +33,6 @@ const joinParts = (...parts: (string | number | null | undefined)[]) =>
 
 export default function PlayerDetailsModal({
   player,
-  tournamentName,
   onClose,
 }: PlayerDetailsModalProps) {
   const [details, setDetails] = useState<PlayerDetails | null>(null);
@@ -117,7 +119,7 @@ export default function PlayerDetailsModal({
               </button>
             </div>
           ) : details ? (
-            <Details details={details} tournamentName={tournamentName} />
+            <Details details={details} />
           ) : (
             <div className="flex items-center justify-center gap-2 py-16 text-sm text-gray-400">
               <Loader2 className="h-5 w-5 animate-spin text-cyan-400" />
@@ -130,13 +132,7 @@ export default function PlayerDetailsModal({
   );
 }
 
-function Details({
-  details,
-  tournamentName,
-}: {
-  details: PlayerDetails;
-  tournamentName: string;
-}) {
+function Details({ details }: { details: PlayerDetails }) {
   const images = details.playerImage ?? [];
   const cards = details.playerCards ?? [];
   const pics = details.playerProfilePics ?? [];
@@ -145,11 +141,17 @@ function Details({
   );
 
   const fields: [string, string | null | undefined][] = [
-    ["Tournament", tournamentName],
+    [
+      "Tournament",
+      playerTournaments(details)
+        .map((t) => t.tournamentName || t.tournament)
+        .join(", "),
+    ],
     ["Abbreviation", details.playerAbbreviation],
     ["Code", details.playerCode],
     ["Sport", details.sports],
     ["Country", details.country],
+    ["Country code", details.countryCode],
     ["Position", details.position],
     ["Role", details.role],
     ["Rating", details.rating],
@@ -158,7 +160,6 @@ function Details({
     ["Created", formatIst(details.createdAt)],
     ["Updated", formatIst(details.updatedAt)],
     ["Player ID", details._id],
-    ["Tournament ID", details.tournamentId],
   ];
 
   return (
@@ -205,12 +206,16 @@ function Details({
       </dl>
 
       <LinkedList title="Teams by season" count={seasons.length}>
-        {seasons.map(({ team, season }, index) => (
+        {seasons.map(({ tournament, team, season }, index) => (
           <LinkedRow
             key={`${season}-${team?._id ?? index}-${index}`}
             image={team?.logo}
             title={team?.displayName || team?.name || "Removed team"}
-            subtitle={joinParts(season, team?.abbreviation)}
+            subtitle={joinParts(
+              season,
+              tournament?.tournament ?? "Removed tournament",
+              team?.abbreviation,
+            )}
           />
         ))}
       </LinkedList>

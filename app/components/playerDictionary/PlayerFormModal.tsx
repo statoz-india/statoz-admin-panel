@@ -1,7 +1,6 @@
 "use client";
 
 import {
-  useCallback,
   useEffect,
   useRef,
   useState,
@@ -10,10 +9,12 @@ import {
 import { Plus, Trash2 } from "lucide-react";
 import type { Team } from "@/app/api/tournament/teams/route";
 import type { Tournament } from "@/app/models/tournament.model";
-import type {
-  CreatePlayerPayload,
-  Player,
-  UpdatePlayerPayload,
+import {
+  playerTournaments,
+  type CreatePlayerPayload,
+  type Player,
+  type PlayerTournament,
+  type UpdatePlayerPayload,
 } from "@/app/models/player.model";
 import { apiRequest, ApiRequestError } from "@/app/utils/apiRequest";
 import { isValidSeason } from "@/app/utils/team-season";
@@ -22,8 +23,15 @@ import { getTeamSeasonOptions } from "@/app/utils/team-season-options";
 interface SeasonRow {
   /** Stable React key — rows are added, removed and edited in place. */
   key: string;
+  tournamentId: string;
   teamId: string;
   season: string;
+}
+
+/** Teams of one tournament; absent from the map while they load. */
+interface TeamsState {
+  teams: Team[];
+  error: string;
 }
 
 interface ImageRow {
@@ -35,7 +43,6 @@ interface FormState {
   playerName: string;
   playerAbbreviation: string;
   playerCode: string;
-  tournamentId: string;
   rows: SeasonRow[];
   images: ImageRow[];
   description: string;
@@ -72,16 +79,23 @@ export default function PlayerFormModal({
     playerName: player?.playerName ?? "",
     playerAbbreviation: player?.playerAbbreviation ?? "",
     playerCode: player?.playerCode ?? "",
-    tournamentId: player?.tournamentId ?? "",
     rows:
       player && player.seasonYear.length > 0
         ? player.seasonYear.map((entry) => ({
             key: nextKey(),
-            // Responses carry the expanded team; requests want just its id.
+            // Responses carry these expanded; requests want just the ids.
+            tournamentId: entry.tournament?._id ?? "",
             teamId: entry.team?._id ?? "",
             season: entry.season,
           }))
-        : [{ key: nextKey(), teamId: "", season: getTeamSeasonOptions("")[0] }],
+        : [
+            {
+              key: nextKey(),
+              tournamentId: "",
+              teamId: "",
+              season: getTeamSeasonOptions("")[0],
+            },
+          ],
     images: (player?.playerImage ?? []).map((url) => ({
       key: nextKey(),
       url,
@@ -91,14 +105,21 @@ export default function PlayerFormModal({
   const [loading, setLoading] = useState(false);
   const [errors, setErrors] = useState<string[]>([]);
 
-  const [teams, setTeams] = useState<Team[]>([]);
-  const [teamsLoading, setTeamsLoading] = useState(false);
-  const [teamsError, setTeamsError] = useState("");
-  // Guards against an older, slower request overwriting a newer one.
-  const teamsRequestRef = useRef(0);
+  const [teamsByTournament, setTeamsByTournament] = useState<
+    Record<string, TeamsState>
+  >({});
+  // Tournaments whose teams were already asked for, so each is fetched once.
+  const requestedTeams = useRef(new Set<string>());
 
-  const tournament = tournaments.find((t) => t._id === form.tournamentId);
-  const code = tournament?.tournament ?? "";
+  /** The player's own tournaments stay selectable even if the list lacks them. */
+  const tournamentOptions: PlayerTournament[] = [
+    ...tournaments,
+    ...(player ? playerTournaments(player) : []).filter(
+      (own) => !tournaments.some((t) => t._id === own._id),
+    ),
+  ];
+  const codeOf = (tournamentId: string) =>
+    tournamentOptions.find((t) => t._id === tournamentId)?.tournament ?? "";
 
   /** The player's own teams stay selectable even if the fetched list lacks them. */
   const knownTeams = new Map(
@@ -107,56 +128,39 @@ export default function PlayerFormModal({
     ),
   );
 
-  const loadTeams = useCallback(async (tournamentCode: string) => {
-    const requestId = ++teamsRequestRef.current;
-    if (!tournamentCode) {
-      setTeams([]);
-      setTeamsError("");
-      setTeamsLoading(false);
-      return;
-    }
-    setTeamsLoading(true);
-    setTeamsError("");
-    try {
-      const list = await apiRequest<Team[]>(
-        `/api/tournament/teams?tournament=${encodeURIComponent(tournamentCode)}`,
+  // Teams belong to a tournament, so load them for each one the rows use.
+  useEffect(() => {
+    for (const { tournamentId } of form.rows) {
+      const code = codeOf(tournamentId);
+      if (!code || requestedTeams.current.has(tournamentId)) continue;
+      requestedTeams.current.add(tournamentId);
+      apiRequest<Team[]>(
+        `/api/tournament/teams?tournament=${encodeURIComponent(code)}`,
         { method: "GET" },
         "Failed to load teams",
-      );
-      if (teamsRequestRef.current !== requestId) return;
-      setTeams(Array.isArray(list) ? list : []);
-    } catch (err) {
-      if (teamsRequestRef.current !== requestId) return;
-      setTeams([]);
-      setTeamsError(
-        err instanceof Error ? err.message : "Failed to load teams",
-      );
-    } finally {
-      if (teamsRequestRef.current === requestId) setTeamsLoading(false);
+      )
+        .then((list) => ({ teams: Array.isArray(list) ? list : [], error: "" }))
+        .catch((err) => {
+          // Lets picking the tournament again retry.
+          requestedTeams.current.delete(tournamentId);
+          return {
+            teams: [],
+            error: err instanceof Error ? err.message : "Failed to load teams",
+          };
+        })
+        .then((state) =>
+          setTeamsByTournament((prev) => ({ ...prev, [tournamentId]: state })),
+        );
     }
-  }, []);
+  });
 
-  // Runs on open and whenever the chosen tournament changes.
-  useEffect(() => {
-    loadTeams(code);
-  }, [loadTeams, code]);
-
-  const changeTournament = (tournamentId: string) => {
-    const nextCode =
-      tournaments.find((t) => t._id === tournamentId)?.tournament ?? "";
-    setForm((current) => ({
-      ...current,
+  const changeTournament = (key: string, tournamentId: string) =>
+    // Teams and season formats belong to a tournament, so the old picks go.
+    updateRow(key, {
       tournamentId,
-      // Teams belong to a tournament, so the old picks can't carry over.
-      rows: [
-        {
-          key: nextKey(),
-          teamId: "",
-          season: getTeamSeasonOptions(nextCode)[0],
-        },
-      ],
-    }));
-  };
+      teamId: "",
+      season: getTeamSeasonOptions(codeOf(tournamentId))[0],
+    });
 
   const updateRow = (key: string, patch: Partial<SeasonRow>) =>
     setForm((current) => ({
@@ -175,8 +179,9 @@ export default function PlayerFormModal({
           ...current.rows,
           {
             key: nextKey(),
+            tournamentId: last?.tournamentId ?? "",
             teamId: "",
-            season: last?.season ?? getTeamSeasonOptions(code)[0],
+            season: last?.season ?? getTeamSeasonOptions("")[0],
           },
         ],
       };
@@ -203,10 +208,11 @@ export default function PlayerFormModal({
     const problems: string[] = [];
     const playerName = form.playerName.trim();
     if (!playerName) problems.push("Player name is required");
-    if (!form.tournamentId) problems.push("Tournament is required");
     if (form.rows.length === 0)
-      problems.push("Add at least one team and season");
+      problems.push("Add at least one tournament, team and season");
     form.rows.forEach((row, index) => {
+      if (!row.tournamentId)
+        problems.push(`Row ${index + 1}: pick a tournament`);
       if (!row.teamId) problems.push(`Row ${index + 1}: pick a team`);
       if (!isValidSeason(row.season)) {
         problems.push(
@@ -220,6 +226,7 @@ export default function PlayerFormModal({
     }
 
     const seasonYear = form.rows.map((row) => ({
+      tournament: row.tournamentId,
       team: row.teamId,
       season: row.season,
     }));
@@ -250,18 +257,18 @@ export default function PlayerFormModal({
         update.playerImage = playerImage;
       }
 
-      const tournamentChanged = form.tournamentId !== player.tournamentId;
-      if (tournamentChanged) update.tournamentId = form.tournamentId;
-
-      const entryKey = (team: string, season: string) => `${team}|${season}`;
+      const entryKey = (...parts: string[]) => parts.join("|");
       const originalEntries = player.seasonYear.map((entry) =>
-        entryKey(entry.team?._id ?? "", entry.season),
+        entryKey(
+          entry.tournament?._id ?? "",
+          entry.team?._id ?? "",
+          entry.season,
+        ),
       );
       const nextEntries = seasonYear.map((entry) =>
-        entryKey(entry.team, entry.season),
+        entryKey(entry.tournament, entry.team, entry.season),
       );
-      // Moving tournaments re-checks every team, so the rows must go with it.
-      if (tournamentChanged || !sameList(nextEntries, originalEntries)) {
+      if (!sameList(nextEntries, originalEntries)) {
         update.seasonYear = seasonYear;
       }
 
@@ -272,7 +279,6 @@ export default function PlayerFormModal({
       payload = update;
     } else {
       payload = {
-        tournamentId: form.tournamentId,
         playerName,
         ...(playerAbbreviation ? { playerAbbreviation } : {}),
         ...(playerCode ? { playerCode } : {}),
@@ -309,8 +315,6 @@ export default function PlayerFormModal({
       setLoading(false);
     }
   };
-
-  const teamPickDisabled = !form.tournamentId || teamsLoading;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-50 p-4">
@@ -353,28 +357,6 @@ export default function PlayerFormModal({
               />
             </div>
             <div>
-              <label className={LABEL_CLASS}>Tournament *</label>
-              <select
-                value={form.tournamentId}
-                onChange={(e) => changeTournament(e.target.value)}
-                className={INPUT_CLASS}
-              >
-                <option value="">-- Select a tournament --</option>
-                {tournaments.map((t) => (
-                  <option key={t._id} value={t._id}>
-                    {t.tournament}
-                    {t.tournamentName ? ` — ${t.tournamentName}` : ""}
-                  </option>
-                ))}
-              </select>
-              {isEdit && (
-                <p className="mt-1 text-xs text-gray-500">
-                  Changing the tournament resets the team and season rows —
-                  teams belong to a tournament.
-                </p>
-              )}
-            </div>
-            <div>
               <label className={LABEL_CLASS}>Player abbreviation</label>
               <input
                 type="text"
@@ -403,13 +385,12 @@ export default function PlayerFormModal({
           <div className="mb-4">
             <div className="mb-2 flex items-center justify-between">
               <label className="text-sm font-medium text-gray-300">
-                Teams by season *
+                Tournaments and teams by season *
               </label>
               <button
                 type="button"
                 onClick={addRow}
-                disabled={!form.tournamentId}
-                className="inline-flex items-center gap-1 text-sm text-cyan-300 hover:text-cyan-200 disabled:cursor-not-allowed disabled:opacity-40"
+                className="inline-flex items-center gap-1 text-sm text-cyan-300 hover:text-cyan-200"
               >
                 <Plus className="h-4 w-4" />
                 Add row
@@ -418,6 +399,10 @@ export default function PlayerFormModal({
 
             <div className="space-y-2">
               {form.rows.map((row) => {
+                const code = codeOf(row.tournamentId);
+                const teamsState = teamsByTournament[row.tournamentId];
+                const teams = teamsState?.teams ?? [];
+                const teamsLoading = row.tournamentId !== "" && !teamsState;
                 const known = knownTeams.get(row.teamId);
                 const missingFromList =
                   row.teamId !== "" &&
@@ -426,11 +411,27 @@ export default function PlayerFormModal({
                 return (
                   <div
                     key={row.key}
-                    className="grid grid-cols-[2fr_1fr_auto] items-center gap-2"
+                    className="grid grid-cols-[2fr_2fr_1fr_auto] items-center gap-2"
                   >
                     <select
+                      value={row.tournamentId}
+                      onChange={(e) =>
+                        changeTournament(row.key, e.target.value)
+                      }
+                      aria-label="Tournament"
+                      className={`${INPUT_CLASS} min-w-0`}
+                    >
+                      <option value="">-- Select a tournament --</option>
+                      {tournamentOptions.map((t) => (
+                        <option key={t._id} value={t._id}>
+                          {t.tournament}
+                          {t.tournamentName ? ` — ${t.tournamentName}` : ""}
+                        </option>
+                      ))}
+                    </select>
+                    <select
                       value={row.teamId}
-                      disabled={teamPickDisabled}
+                      disabled={!row.tournamentId || teamsLoading}
                       onChange={(e) =>
                         updateRow(row.key, { teamId: e.target.value })
                       }
@@ -438,7 +439,7 @@ export default function PlayerFormModal({
                       className={`${INPUT_CLASS} min-w-0`}
                     >
                       <option value="">
-                        {!form.tournamentId
+                        {!row.tournamentId
                           ? "Pick a tournament first"
                           : teamsLoading
                             ? "Loading teams…"
@@ -480,23 +481,24 @@ export default function PlayerFormModal({
                     >
                       <Trash2 className="h-4 w-4" />
                     </button>
+                    {teamsState?.error ? (
+                      <p className="col-span-full text-xs text-red-400">
+                        {teamsState.error}
+                      </p>
+                    ) : (
+                      teamsState &&
+                      teams.length === 0 && (
+                        <p className="col-span-full text-xs text-amber-300">
+                          {code} has no teams yet — add some on the Teams page
+                          first.
+                        </p>
+                      )
+                    )}
                   </div>
                 );
               })}
             </div>
 
-            {teamsError && (
-              <p className="mt-2 text-xs text-red-400">{teamsError}</p>
-            )}
-            {!teamsError &&
-              form.tournamentId &&
-              !teamsLoading &&
-              teams.length === 0 && (
-                <p className="mt-2 text-xs text-amber-300">
-                  This tournament has no teams yet — add some on the Teams page
-                  first.
-                </p>
-              )}
             <p className="mt-2 text-xs text-gray-500">
               The same player can be on two teams in one season (a mid-season
               move) — add a row for each.

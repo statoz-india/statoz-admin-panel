@@ -103,7 +103,6 @@ export function serverError(error: unknown, fallback: string) {
 
 /** Fields a client may send on create / update. */
 export const PLAYER_WRITE_FIELDS = [
-  "tournamentId",
   "playerName",
   "playerAbbreviation",
   "playerCode",

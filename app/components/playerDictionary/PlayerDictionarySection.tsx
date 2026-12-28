@@ -7,6 +7,7 @@ import type { Team } from "@/app/api/tournament/teams/route";
 import type { Tournament } from "@/app/models/tournament.model";
 import {
   PLAYERS_PAGE_SIZE,
+  playerTournaments,
   type PaginatedPlayers,
   type Player,
 } from "@/app/models/player.model";
@@ -213,9 +214,6 @@ export default function PlayerDictionarySection() {
     }
   };
 
-  const tournamentById = (id: string) =>
-    tournaments.find((t) => t._id === id)?.tournament ?? "—";
-
   const selectedTournamentCode =
     tournaments.find((t) => t._id === filters.tournamentId)?.tournament ?? "";
 
@@ -415,7 +413,9 @@ export default function PlayerDictionarySection() {
                       </div>
                     </td>
                     <td className="whitespace-nowrap px-4 py-3 text-gray-300">
-                      {tournamentById(player.tournamentId)}
+                      {playerTournaments(player)
+                        .map((t) => t.tournament)
+                        .join(", ") || "—"}
                     </td>
                     <td className="px-4 py-3">
                       <div className="flex flex-wrap gap-1.5">
@@ -504,7 +504,6 @@ export default function PlayerDictionarySection() {
         <PlayerDetailsModal
           key={viewing._id}
           player={viewing}
-          tournamentName={tournamentById(viewing.tournamentId)}
           onClose={closeDetails}
         />
       )}
