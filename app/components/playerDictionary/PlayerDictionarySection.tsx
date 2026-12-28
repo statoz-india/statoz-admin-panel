@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Pencil, Plus, Search, Trash2, User } from "lucide-react";
+import { Loader2, Pencil, Plus, Search, Trash2, User } from "lucide-react";
 import { Atom } from "react-loading-indicators";
 import type { Team } from "@/app/api/tournament/teams/route";
 import type { Tournament } from "@/app/models/tournament.model";
@@ -44,12 +44,15 @@ function sortedEntries(player: Player) {
 }
 
 export default function PlayerDictionarySection() {
+  /** Every player loaded so far; the paging fields are the last page's. */
   const [data, setData] = useState<PaginatedPlayers | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [filters, setFilters] = useState<Filters>(INITIAL_FILTERS);
   const [searchInput, setSearchInput] = useState("");
-  const [page, setPage] = useState(1);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [loadMoreError, setLoadMoreError] = useState("");
+  const sentinelRef = useRef<HTMLDivElement>(null);
 
   const [tournaments, setTournaments] = useState<Tournament[]>([]);
   const [filterTeams, setFilterTeams] = useState<Team[]>([]);
@@ -69,11 +72,8 @@ export default function PlayerDictionarySection() {
   const filterTeamsRequestRef = useRef(0);
   const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const load = useCallback(async () => {
-    const requestId = ++requestIdRef.current;
-    setLoading(true);
-    setError("");
-    try {
+  const fetchPage = useCallback(
+    (page: number) => {
       const params = new URLSearchParams({
         page: String(page),
         limit: String(PLAYERS_PAGE_SIZE),
@@ -84,25 +84,96 @@ export default function PlayerDictionarySection() {
       if (filters.season) params.set("season", filters.season);
       if (filters.search.trim()) params.set("search", filters.search.trim());
 
-      const result = await apiRequest<PaginatedPlayers>(
+      return apiRequest<PaginatedPlayers>(
         `/api/player-dictionary?${params.toString()}`,
         { method: "GET" },
-        "Failed to load player-dictionary",
+        "Failed to load players",
       );
-      if (requestIdRef.current !== requestId) return;
-      setData(result);
-    } catch (err) {
-      if (requestIdRef.current !== requestId) return;
-      setError(err instanceof Error ? err.message : "Failed to load players");
-      setData(null);
-    } finally {
-      if (requestIdRef.current === requestId) setLoading(false);
-    }
-  }, [filters, page]);
+    },
+    [filters],
+  );
+
+  /** Loads the list afresh, `pageCount` pages of it to keep the scroll position. */
+  const load = useCallback(
+    async (pageCount = 1) => {
+      const requestId = ++requestIdRef.current;
+      setLoading(true);
+      setLoadingMore(false);
+      setError("");
+      setLoadMoreError("");
+      try {
+        const pages = await Promise.all(
+          Array.from({ length: pageCount }, (_, i) => fetchPage(i + 1)),
+        );
+        if (requestIdRef.current !== requestId) return;
+        setData({
+          ...pages[pages.length - 1],
+          items: pages.flatMap((p) => p.items),
+        });
+      } catch (err) {
+        if (requestIdRef.current !== requestId) return;
+        setError(err instanceof Error ? err.message : "Failed to load players");
+        setData(null);
+      } finally {
+        if (requestIdRef.current === requestId) setLoading(false);
+      }
+    },
+    [fetchPage],
+  );
 
   useEffect(() => {
     load();
   }, [load]);
+
+  const loadedPages = data?.page ?? 0;
+
+  const loadMore = useCallback(async () => {
+    const requestId = ++requestIdRef.current;
+    setLoadingMore(true);
+    setLoadMoreError("");
+    try {
+      const next = await fetchPage(loadedPages + 1);
+      if (requestIdRef.current !== requestId) return;
+      setData((prev) => {
+        // Players added elsewhere in the meantime shift the pages, so they can overlap.
+        const seen = new Set(prev?.items.map((p) => p._id));
+        return {
+          ...next,
+          items: [
+            ...(prev?.items ?? []),
+            ...next.items.filter((p) => !seen.has(p._id)),
+          ],
+        };
+      });
+    } catch (err) {
+      if (requestIdRef.current !== requestId) return;
+      setLoadMoreError(
+        err instanceof Error ? err.message : "Failed to load more players",
+      );
+    } finally {
+      if (requestIdRef.current === requestId) setLoadingMore(false);
+    }
+  }, [fetchPage, loadedPages]);
+
+  const hasMore = data?.hasMore ?? false;
+  const canAutoLoad = hasMore && !loading && !loadingMore && !loadMoreError;
+
+  useEffect(() => {
+    const sentinel = sentinelRef.current;
+    if (!canAutoLoad || !sentinel) return;
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry.isIntersecting) void loadMore();
+      },
+      {
+        // The page scrolls inside this element; rootMargin only applies to the root.
+        root: document.getElementById("app-main-scroll-container"),
+        rootMargin: "400px",
+      },
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [canAutoLoad, loadMore]);
 
   const loadTournaments = useCallback(async () => {
     try {
@@ -129,10 +200,8 @@ export default function PlayerDictionarySection() {
     [],
   );
 
-  const updateFilters = (patch: Partial<Filters>) => {
+  const updateFilters = (patch: Partial<Filters>) =>
     setFilters((current) => ({ ...current, ...patch }));
-    setPage(1);
-  };
 
   const changeTournamentFilter = async (tournamentId: string) => {
     // Teams and seasons are scoped to a tournament, so its old picks go.
@@ -171,7 +240,6 @@ export default function PlayerDictionarySection() {
     setFilterTeams([]);
     filterTeamsRequestRef.current += 1;
     setFilters(INITIAL_FILTERS);
-    setPage(1);
   };
 
   const openCreate = () => {
@@ -199,12 +267,7 @@ export default function PlayerDictionarySection() {
         "Failed to delete the player",
       );
       closeDelete();
-      // Deleting the last row of a later page leaves that page empty — step back.
-      if (page > 1 && data?.items.length === 1) {
-        setPage(page - 1);
-      } else {
-        await load();
-      }
+      await load(Math.max(1, loadedPages));
     } catch (err) {
       setDeleteError(
         err instanceof Error ? err.message : "Failed to delete the player",
@@ -461,29 +524,32 @@ export default function PlayerDictionarySection() {
         </div>
       )}
 
-      {data && data.totalPages > 1 && (
-        <div className="mt-4 flex items-center justify-between text-sm text-gray-400">
-          <span>
-            Page {data.page} of {data.totalPages}
-          </span>
-          <div className="flex gap-2">
-            <button
-              type="button"
-              onClick={() => setPage((p) => Math.max(1, p - 1))}
-              disabled={page <= 1 || loading}
-              className="rounded-md border border-zinc-700 px-3 py-1.5 text-white hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              Previous
-            </button>
-            <button
-              type="button"
-              onClick={() => setPage((p) => p + 1)}
-              disabled={!data.hasMore || loading}
-              className="rounded-md border border-zinc-700 px-3 py-1.5 text-white hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              Next
-            </button>
-          </div>
+      {hasMore && (
+        <div
+          ref={sentinelRef}
+          className="mt-4 flex min-h-10 items-center justify-center gap-3 text-sm text-gray-400"
+        >
+          {loadMoreError ? (
+            <>
+              <span role="alert" className="text-red-300">
+                {loadMoreError}
+              </span>
+              <button
+                type="button"
+                onClick={loadMore}
+                className="rounded-md border border-zinc-700 px-3 py-1.5 text-white hover:bg-zinc-800"
+              >
+                Retry
+              </button>
+            </>
+          ) : (
+            loadingMore && (
+              <>
+                <Loader2 className="h-4 w-4 animate-spin" />
+                Loading more…
+              </>
+            )
+          )}
         </div>
       )}
 
@@ -495,7 +561,7 @@ export default function PlayerDictionarySection() {
           onClose={() => setIsFormOpen(false)}
           onSaved={async () => {
             setIsFormOpen(false);
-            await load();
+            await load(Math.max(1, loadedPages));
           }}
         />
       )}
