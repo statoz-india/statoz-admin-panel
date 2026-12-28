@@ -37,6 +37,47 @@ export interface Player {
   updatedAt: string;
 }
 
+/** A shop player card linked to a player. */
+export interface LinkedPlayerCard {
+  _id: string;
+  playerId?: string;
+  name?: string;
+  shortName?: string;
+  image?: string;
+  teamAbbreviation?: string;
+  cardType?: string;
+  ratings?: number;
+  finalRating?: number;
+  position?: string;
+  playerType?: string;
+  coinValue?: number;
+  isVisible?: boolean;
+}
+
+/** A profile pic linked to a player. */
+export interface LinkedProfilePic {
+  _id: string;
+  ppId?: string;
+  ppName?: string;
+  ppUrl?: string;
+  teamAbbreviation?: string;
+  coinValue?: number;
+  isVisible?: boolean;
+}
+
+/** `GET /player-dictionary/:id`; older players lack the optional fields. */
+export interface PlayerDetails extends Player {
+  sports?: string;
+  country?: string;
+  position?: string;
+  role?: string;
+  rating?: string;
+  trait?: string;
+  tier?: string;
+  playerCards?: LinkedPlayerCard[];
+  playerProfilePics?: LinkedProfilePic[];
+}
+
 export type PaginatedPlayers = Paginated<Player>;
 
 /** Page size the players table asks for (backend default 20, max 100). */

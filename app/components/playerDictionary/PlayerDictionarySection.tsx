@@ -13,6 +13,7 @@ import {
 import { apiRequest } from "@/app/utils/apiRequest";
 import { getTeamSeasonOptions } from "@/app/utils/team-season-options";
 import DeletePlayerDialog from "./DeletePlayerDialog";
+import PlayerDetailsModal from "./PlayerDetailsModal";
 import PlayerFormModal from "./PlayerFormModal";
 
 interface Filters {
@@ -54,6 +55,9 @@ export default function PlayerDictionarySection() {
 
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editing, setEditing] = useState<Player | null>(null);
+
+  const [viewing, setViewing] = useState<Player | null>(null);
+  const closeDetails = useCallback(() => setViewing(null), []);
 
   const [deleteTarget, setDeleteTarget] = useState<Player | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
@@ -375,7 +379,11 @@ export default function PlayerDictionarySection() {
               {items.map((player) => {
                 const image = player.playerImage?.[0];
                 return (
-                  <tr key={player._id}>
+                  <tr
+                    key={player._id}
+                    onClick={() => setViewing(player)}
+                    className="cursor-pointer transition-colors hover:bg-zinc-800/50"
+                  >
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-3">
                         {image ? (
@@ -391,9 +399,13 @@ export default function PlayerDictionarySection() {
                           </span>
                         )}
                         <div className="min-w-0">
-                          <p className="font-medium text-white">
+                          {/* A button so the keyboard can open it; its click bubbles to the row. */}
+                          <button
+                            type="button"
+                            className="cursor-pointer text-left font-medium text-white hover:underline"
+                          >
                             {player.playerName}
-                          </p>
+                          </button>
                           {player.description && (
                             <p className="max-w-xs truncate text-xs text-gray-500">
                               {player.description}
@@ -420,7 +432,10 @@ export default function PlayerDictionarySection() {
                         ))}
                       </div>
                     </td>
-                    <td className="whitespace-nowrap px-4 py-3 text-right">
+                    <td
+                      className="cursor-default whitespace-nowrap px-4 py-3 text-right"
+                      onClick={(e) => e.stopPropagation()}
+                    >
                       <button
                         type="button"
                         onClick={() => openEdit(player)}
@@ -482,6 +497,15 @@ export default function PlayerDictionarySection() {
             setIsFormOpen(false);
             await load();
           }}
+        />
+      )}
+
+      {viewing && (
+        <PlayerDetailsModal
+          key={viewing._id}
+          player={viewing}
+          tournamentName={tournamentById(viewing.tournamentId)}
+          onClose={closeDetails}
         />
       )}
 

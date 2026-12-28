@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Layers,
   Plus,
@@ -10,8 +10,6 @@ import {
   Trash2,
   Star,
   Zap,
-  ChevronLeft,
-  ChevronRight,
 } from "lucide-react";
 import {
   ACTION_CATEGORIES,
@@ -53,6 +51,9 @@ export function PlayerCardsTab() {
   const [cards, setCards] = useState<PlayerCard[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [loadMoreError, setLoadMoreError] = useState<string | null>(null);
+  /** Last page loaded. */
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [total, setTotal] = useState(0);
@@ -62,30 +63,93 @@ export function PlayerCardsTab() {
   const [editing, setEditing] = useState<PlayerCard | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await cardsApi.listPlayerCards({
-        page,
+  const sentinelRef = useRef<HTMLDivElement>(null);
+  // Only the newest request may update the list, so a slow response for old
+  // filters can't overwrite or extend the current one.
+  const latestRequest = useRef(0);
+
+  const fetchPage = useCallback(
+    (pageToLoad: number) =>
+      cardsApi.listPlayerCards({
+        page: pageToLoad,
         limit: PLAYER_CARDS_PAGE_SIZE,
         sport: sport ? (sport as PlayerCard["sport"]) : undefined,
         cardType: cardType ? (cardType as PlayerCard["cardType"]) : undefined,
-      });
+      }),
+    [sport, cardType],
+  );
+
+  const load = useCallback(async () => {
+    const request = ++latestRequest.current;
+    setLoading(true);
+    setLoadingMore(false);
+    setError(null);
+    setLoadMoreError(null);
+    try {
+      const res = await fetchPage(1);
+      if (request !== latestRequest.current) return;
       setCards(res.items);
-      setTotalPages(Math.max(res.totalPages, 1));
+      setPage(1);
+      setTotalPages(res.totalPages);
       setTotal(res.total);
     } catch (e) {
+      if (request !== latestRequest.current) return;
       setCards([]);
+      setPage(1);
+      setTotalPages(1);
+      setTotal(0);
       setError(e instanceof Error ? e.message : "Failed to load player cards");
-    } finally {
-      setLoading(false);
     }
-  }, [page, sport, cardType]);
+    setLoading(false);
+  }, [fetchPage]);
+
+  const loadMore = useCallback(async () => {
+    const request = ++latestRequest.current;
+    setLoadingMore(true);
+    setLoadMoreError(null);
+    try {
+      const res = await fetchPage(page + 1);
+      if (request !== latestRequest.current) return;
+      // Creating or deleting a card shifts the pages, so they can overlap.
+      setCards((prev) => {
+        const seen = new Set(prev?.map((c) => c._id));
+        return [...(prev ?? []), ...res.items.filter((c) => !seen.has(c._id))];
+      });
+      setPage((p) => p + 1);
+      setTotalPages(res.totalPages);
+      setTotal(res.total);
+    } catch (e) {
+      if (request !== latestRequest.current) return;
+      setLoadMoreError(
+        e instanceof Error ? e.message : "Failed to load more cards",
+      );
+    }
+    setLoadingMore(false);
+  }, [fetchPage, page]);
 
   useEffect(() => {
     load();
   }, [load]);
+
+  const hasMore = page < totalPages;
+  const canAutoLoad = hasMore && !loading && !loadingMore && !loadMoreError;
+
+  useEffect(() => {
+    const sentinel = sentinelRef.current;
+    if (!canAutoLoad || !sentinel) return;
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry.isIntersecting) void loadMore();
+      },
+      {
+        // The page scrolls inside this element; rootMargin only applies to the root.
+        root: document.getElementById("app-main-scroll-container"),
+        rootMargin: "600px",
+      },
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [canAutoLoad, loadMore]);
 
   const handleSaved = (card: PlayerCard) => {
     setCards((prev) => {
@@ -107,11 +171,9 @@ export function PlayerCardsTab() {
       await cardsApi.deletePlayerCard(card._id);
       setCards((prev) => prev?.filter((c) => c._id !== card._id) ?? null);
       setTotal((t) => Math.max(0, t - 1));
-      if (cards && cards.length === 1 && page > 1) {
-        setPage((p) => p - 1);
-      } else {
-        void load();
-      }
+      // The next page's first card moved into the last loaded page, so that
+      // page has to be fetched again to not skip it.
+      if (hasMore) setPage((p) => p - 1);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to delete card");
     } finally {
@@ -124,10 +186,7 @@ export function PlayerCardsTab() {
       <div className="mb-6 flex flex-wrap items-center gap-3">
         <select
           value={sport}
-          onChange={(e) => {
-            setSport(e.target.value);
-            setPage(1);
-          }}
+          onChange={(e) => setSport(e.target.value)}
           className={filterClass}
         >
           <option value="">All sports</option>
@@ -139,10 +198,7 @@ export function PlayerCardsTab() {
         </select>
         <select
           value={cardType}
-          onChange={(e) => {
-            setCardType(e.target.value);
-            setPage(1);
-          }}
+          onChange={(e) => setCardType(e.target.value)}
           className={filterClass}
         >
           <option value="">All card types</option>
@@ -177,7 +233,7 @@ export function PlayerCardsTab() {
       {!loading && (
         <p className="mb-4 text-sm text-gray-400">
           {total} card{total !== 1 ? "s" : ""}
-          {totalPages > 1 && ` · page ${page} of ${totalPages}`}
+          {hasMore && ` · ${cards?.length ?? 0} loaded`}
         </p>
       )}
 
@@ -308,13 +364,34 @@ export function PlayerCardsTab() {
         />
       )}
 
-      <Pagination
-        page={page}
-        totalPages={totalPages}
-        loading={loading}
-        onPrev={() => setPage((p) => Math.max(1, p - 1))}
-        onNext={() => setPage((p) => Math.min(totalPages, p + 1))}
-      />
+      {!loading && hasMore && (
+        <div
+          ref={sentinelRef}
+          className="mt-6 flex min-h-10 items-center justify-center gap-3 text-sm text-gray-400"
+        >
+          {loadMoreError ? (
+            <>
+              <span role="alert" className="text-red-300">
+                {loadMoreError}
+              </span>
+              <button
+                type="button"
+                onClick={loadMore}
+                className="rounded-lg border border-zinc-700 px-3 py-1.5 text-gray-300 hover:bg-zinc-800"
+              >
+                Retry
+              </button>
+            </>
+          ) : (
+            loadingMore && (
+              <>
+                <Loader2 className="h-4 w-4 animate-spin" />
+                Loading more…
+              </>
+            )
+          )}
+        </div>
+      )}
 
       {(showCreate || editing) && (
         <PlayerCardModal
@@ -562,47 +639,6 @@ export function ActionCardsTab() {
 
 const filterClass =
   "rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white focus:border-cyan-500 focus:outline-none";
-
-function Pagination({
-  page,
-  totalPages,
-  loading,
-  onPrev,
-  onNext,
-}: {
-  page: number;
-  totalPages: number;
-  loading: boolean;
-  onPrev: () => void;
-  onNext: () => void;
-}) {
-  if (totalPages <= 1) return null;
-  return (
-    <div className="mt-6 flex items-center justify-center gap-4">
-      <button
-        type="button"
-        onClick={onPrev}
-        disabled={page <= 1 || loading}
-        className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 px-3 py-1.5 text-sm text-gray-300 hover:bg-zinc-800 disabled:opacity-40"
-      >
-        <ChevronLeft className="h-4 w-4" />
-        Prev
-      </button>
-      <span className="text-sm text-gray-400">
-        Page {page} / {totalPages}
-      </span>
-      <button
-        type="button"
-        onClick={onNext}
-        disabled={page >= totalPages || loading}
-        className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 px-3 py-1.5 text-sm text-gray-300 hover:bg-zinc-800 disabled:opacity-40"
-      >
-        Next
-        <ChevronRight className="h-4 w-4" />
-      </button>
-    </div>
-  );
-}
 
 function LoadingState({ label }: { label: string }) {
   return (
