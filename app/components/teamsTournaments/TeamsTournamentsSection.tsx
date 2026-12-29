@@ -212,6 +212,8 @@ export default function TeamsTournamentsSection() {
     sp.set("section", Section.TEAMS);
     sp.set("tournament", tournament.tournament);
     stripAdminHomeQueryNoise(Section.TEAMS, sp);
+    // Lets the teams page return to this sport's list.
+    if (selectedGameType) sp.set("from", selectedGameType);
     router.push(`/?${sp.toString()}`, { scroll: false });
   };
 

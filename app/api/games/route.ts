@@ -13,7 +13,7 @@ export type GameListItem = {
 
 export async function GET() {
   try {
-    const response = await authenticatedFetch("/games");
+    const response = await authenticatedFetch("/games/gamesTab");
     if (response.status === 401) {
       return await errorResponse();
     }

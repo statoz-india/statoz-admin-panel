@@ -116,10 +116,15 @@ function TeamsSection() {
 
   const goToTournaments = () => {
     const sp = new URLSearchParams(searchParams.toString());
+    const fromGameType = sp.get("from");
     sp.set("section", Section.TEAMSTOURNAMENTS);
-    sp.set("gamesTab", "all");
     stripAdminHomeQueryNoise(Section.TEAMSTOURNAMENTS, sp);
-    sp.set("gamesTab", "all");
+    if (fromGameType) {
+      sp.set("gameType", fromGameType);
+      sp.delete("gamesTab");
+    } else {
+      sp.set("gamesTab", "all");
+    }
     router.push(`/?${sp.toString()}`, { scroll: false });
   };
 
