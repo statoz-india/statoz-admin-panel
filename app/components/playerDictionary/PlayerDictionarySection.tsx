@@ -10,17 +10,39 @@ import {
   playerTournaments,
   type PaginatedPlayers,
   type Player,
+  type PlayerDetails,
 } from "@/app/models/player.model";
+import {
+  POSITION_LABELS,
+  POSITIONS_BY_SPORT,
+} from "@/app/constants/player-positions";
+import type { Paginated } from "@/app/interface/pagination.interface";
 import { apiRequest } from "@/app/utils/apiRequest";
 import { getTeamSeasonOptions } from "@/app/utils/team-season-options";
 import DeletePlayerDialog from "./DeletePlayerDialog";
 import PlayerDetailsModal from "./PlayerDetailsModal";
 import PlayerFormModal from "./PlayerFormModal";
 
+/** Every sport a player can have, with the roles that belong to it. */
+const ROLES_BY_SPORT = {
+  football: ["attacker", "defender", "goalkeeper"],
+  cricket: ["batsman", "bowler"],
+  basketball: ["basketballGuard", "basketballWing", "basketballBig"],
+  tennis: ["tennisSingles"],
+  racing: ["f1Driver", "f2Driver", "nascarDriver", "indycarDriver"],
+};
+
+const TIERS = ["platinum", "gold", "silver", "bronze"];
+
 interface Filters {
   tournamentId: string;
   team: string;
   season: string;
+  sports: string;
+  position: string;
+  role: string;
+  tier: string;
+  country: string;
   search: string;
 }
 
@@ -28,8 +50,16 @@ const INITIAL_FILTERS: Filters = {
   tournamentId: "",
   team: "",
   season: "",
+  sports: "",
+  position: "",
+  role: "",
+  tier: "",
+  country: "",
   search: "",
 };
+
+/** Largest page the backend allows. */
+const COUNTRIES_PAGE_SIZE = 100;
 
 const SEARCH_DEBOUNCE_MS = 350;
 
@@ -41,6 +71,17 @@ function sortedEntries(player: Player) {
   return [...player.seasonYear].sort((a, b) =>
     a.season.localeCompare(b.season),
   );
+}
+
+/** The backend ignores case, so "Spain" and "spain" count as one country. */
+function distinctCountries(players: PlayerDetails[]) {
+  const byLowerCase = new Map<string, string>();
+  for (const player of players) {
+    const country = player.country?.trim();
+    if (country && !byLowerCase.has(country.toLowerCase()))
+      byLowerCase.set(country.toLowerCase(), country);
+  }
+  return [...byLowerCase.values()].sort((a, b) => a.localeCompare(b));
 }
 
 export default function PlayerDictionarySection() {
@@ -56,6 +97,7 @@ export default function PlayerDictionarySection() {
 
   const [tournaments, setTournaments] = useState<Tournament[]>([]);
   const [filterTeams, setFilterTeams] = useState<Team[]>([]);
+  const [countries, setCountries] = useState<string[]>([]);
 
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editing, setEditing] = useState<Player | null>(null);
@@ -82,6 +124,11 @@ export default function PlayerDictionarySection() {
         params.set("tournamentId", filters.tournamentId);
       if (filters.team) params.set("team", filters.team);
       if (filters.season) params.set("season", filters.season);
+      if (filters.sports) params.set("sports", filters.sports);
+      if (filters.role) params.set("role", filters.role);
+      if (filters.tier) params.set("tier", filters.tier);
+      if (filters.position) params.set("position", filters.position);
+      if (filters.country) params.set("country", filters.country);
       if (filters.search.trim()) params.set("search", filters.search.trim());
 
       return apiRequest<PaginatedPlayers>(
@@ -192,6 +239,32 @@ export default function PlayerDictionarySection() {
     loadTournaments();
   }, [loadTournaments]);
 
+  // No endpoint lists the countries, and the backend only matches them whole,
+  // so the choices are collected from every player.
+  const loadCountries = useCallback(async () => {
+    const fetchCountriesPage = (page: number) =>
+      apiRequest<Paginated<PlayerDetails>>(
+        `/api/player-dictionary?page=${page}&limit=${COUNTRIES_PAGE_SIZE}`,
+        { method: "GET" },
+        "Failed to load countries",
+      );
+    try {
+      const first = await fetchCountriesPage(1);
+      const rest = await Promise.all(
+        Array.from({ length: Math.max(0, first.totalPages - 1) }, (_, i) =>
+          fetchCountriesPage(i + 2),
+        ),
+      );
+      setCountries(distinctCountries([first, ...rest].flatMap((p) => p.items)));
+    } catch {
+      setCountries([]);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadCountries();
+  }, [loadCountries]);
+
   // Don't leave a pending search timer behind if the page is left mid-typing.
   useEffect(
     () => () => {
@@ -282,11 +355,8 @@ export default function PlayerDictionarySection() {
 
   const items = data?.items ?? [];
   const hasFilters =
-    filters.tournamentId !== "" ||
-    filters.team !== "" ||
-    filters.season !== "" ||
-    filters.search.trim() !== "" ||
-    searchInput !== "";
+    searchInput !== "" ||
+    Object.values(filters).some((value) => value.trim() !== "");
 
   return (
     <div className="p-6">
@@ -374,6 +444,96 @@ export default function PlayerDictionarySection() {
           {getTeamSeasonOptions(selectedTournamentCode).map((season) => (
             <option key={season} value={season}>
               {season}
+            </option>
+          ))}
+        </select>
+
+        <select
+          value={filters.sports}
+          onChange={(e) =>
+            // Positions belong to a sport, so the old pick goes.
+            updateFilters({ sports: e.target.value, position: "" })
+          }
+          aria-label="Filter by sport"
+          className={FILTER_CONTROL_CLASS}
+        >
+          <option value="">All sports</option>
+          {Object.keys(ROLES_BY_SPORT).map((sport) => (
+            <option key={sport} value={sport}>
+              {sport}
+            </option>
+          ))}
+        </select>
+
+        <select
+          value={filters.position}
+          onChange={(e) => updateFilters({ position: e.target.value })}
+          disabled={!filters.sports}
+          title={
+            filters.sports ? undefined : "Pick a sport to filter by position"
+          }
+          aria-label="Filter by position"
+          className={FILTER_CONTROL_CLASS}
+        >
+          <option value="">All positions</option>
+          {POSITIONS_BY_SPORT[filters.sports]?.map(({ label, positions }) => {
+            const options = positions.map((position) => (
+              <option key={position} value={position}>
+                {POSITION_LABELS[position] ?? position}
+              </option>
+            ));
+            return label ? (
+              <optgroup key={label} label={label}>
+                {options}
+              </optgroup>
+            ) : (
+              options
+            );
+          })}
+        </select>
+
+        <select
+          value={filters.role}
+          onChange={(e) => updateFilters({ role: e.target.value })}
+          aria-label="Filter by role"
+          className={FILTER_CONTROL_CLASS}
+        >
+          <option value="">All roles</option>
+          {Object.entries(ROLES_BY_SPORT).map(([sport, roles]) => (
+            <optgroup key={sport} label={sport}>
+              {roles.map((role) => (
+                <option key={role} value={role}>
+                  {role}
+                </option>
+              ))}
+            </optgroup>
+          ))}
+        </select>
+
+        <select
+          value={filters.tier}
+          onChange={(e) => updateFilters({ tier: e.target.value })}
+          aria-label="Filter by tier"
+          className={FILTER_CONTROL_CLASS}
+        >
+          <option value="">All tiers</option>
+          {TIERS.map((tier) => (
+            <option key={tier} value={tier}>
+              {tier}
+            </option>
+          ))}
+        </select>
+
+        <select
+          value={filters.country}
+          onChange={(e) => updateFilters({ country: e.target.value })}
+          aria-label="Filter by country"
+          className={FILTER_CONTROL_CLASS}
+        >
+          <option value="">All countries</option>
+          {countries.map((country) => (
+            <option key={country} value={country}>
+              {country}
             </option>
           ))}
         </select>
