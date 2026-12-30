@@ -66,6 +66,9 @@ const SEARCH_DEBOUNCE_MS = 350;
 const FILTER_CONTROL_CLASS =
   "rounded-md border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm text-white placeholder-gray-500 focus:border-cyan-500 focus:outline-none focus:ring-1 focus:ring-cyan-500 disabled:opacity-50";
 
+// Equal widths, so a long team or position name can't push the row onto two lines.
+const ROW_FILTER_CLASS = `${FILTER_CONTROL_CLASS} min-w-28 flex-1`;
+
 /** Oldest season first, so "2025 · Red Bull, 2026 · Red Bull" reads as a career. */
 function sortedEntries(player: Player) {
   return [...player.seasonYear].sort((a, b) =>
@@ -383,7 +386,7 @@ export default function PlayerDictionarySection() {
         </button>
       </div>
 
-      <div className="mb-6 flex flex-wrap gap-3">
+      <div className="mb-3 flex flex-wrap gap-3">
         <div className="relative">
           <Search
             aria-hidden
@@ -413,7 +416,9 @@ export default function PlayerDictionarySection() {
             </option>
           ))}
         </select>
+      </div>
 
+      <div className="mb-6 flex flex-wrap gap-3">
         <select
           value={filters.team}
           onChange={(e) => updateFilters({ team: e.target.value })}
@@ -424,7 +429,7 @@ export default function PlayerDictionarySection() {
               : "Pick a tournament to filter by team"
           }
           aria-label="Filter by team"
-          className={FILTER_CONTROL_CLASS}
+          className={ROW_FILTER_CLASS}
         >
           <option value="">All teams</option>
           {filterTeams.map((team) => (
@@ -438,7 +443,7 @@ export default function PlayerDictionarySection() {
           value={filters.season}
           onChange={(e) => updateFilters({ season: e.target.value })}
           aria-label="Filter by season"
-          className={FILTER_CONTROL_CLASS}
+          className={ROW_FILTER_CLASS}
         >
           <option value="">All seasons</option>
           {getTeamSeasonOptions(selectedTournamentCode).map((season) => (
@@ -455,7 +460,7 @@ export default function PlayerDictionarySection() {
             updateFilters({ sports: e.target.value, position: "" })
           }
           aria-label="Filter by sport"
-          className={FILTER_CONTROL_CLASS}
+          className={ROW_FILTER_CLASS}
         >
           <option value="">All sports</option>
           {Object.keys(ROLES_BY_SPORT).map((sport) => (
@@ -473,7 +478,7 @@ export default function PlayerDictionarySection() {
             filters.sports ? undefined : "Pick a sport to filter by position"
           }
           aria-label="Filter by position"
-          className={FILTER_CONTROL_CLASS}
+          className={ROW_FILTER_CLASS}
         >
           <option value="">All positions</option>
           {POSITIONS_BY_SPORT[filters.sports]?.map(({ label, positions }) => {
@@ -496,7 +501,7 @@ export default function PlayerDictionarySection() {
           value={filters.role}
           onChange={(e) => updateFilters({ role: e.target.value })}
           aria-label="Filter by role"
-          className={FILTER_CONTROL_CLASS}
+          className={ROW_FILTER_CLASS}
         >
           <option value="">All roles</option>
           {Object.entries(ROLES_BY_SPORT).map(([sport, roles]) => (
@@ -514,7 +519,7 @@ export default function PlayerDictionarySection() {
           value={filters.tier}
           onChange={(e) => updateFilters({ tier: e.target.value })}
           aria-label="Filter by tier"
-          className={FILTER_CONTROL_CLASS}
+          className={ROW_FILTER_CLASS}
         >
           <option value="">All tiers</option>
           {TIERS.map((tier) => (
@@ -528,7 +533,7 @@ export default function PlayerDictionarySection() {
           value={filters.country}
           onChange={(e) => updateFilters({ country: e.target.value })}
           aria-label="Filter by country"
-          className={FILTER_CONTROL_CLASS}
+          className={ROW_FILTER_CLASS}
         >
           <option value="">All countries</option>
           {countries.map((country) => (
